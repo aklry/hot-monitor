@@ -374,7 +374,7 @@ cp .env.example .env
 - 默认对外暴露 `4000` 端口
 - 健康检查地址为 `/health`
 
-公网部署时，在 API 的运行环境中设置 `ADMIN_TOKEN`，并为 Web 和 API 配置 HTTPS。可在服务器上用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` 生成令牌。管理页面首次执行操作时会提示输入，刷新页面后需重新输入。脚本请求通过 `Authorization: Bearer <token>` 请求头传递令牌。设置读取和所有写操作都需要鉴权，未配置令牌时返回 503。只读看板、来源、监控列表、通知和 SSE 对外公开。令牌仅配置在后端运行环境中。
+管理接口允许直接读取设置和执行写操作。前端部署在 GitHub Pages 时，请将 `VITE_API_BASE_URL` 指向 HTTPS 接口，并将 API 的 `WEB_ORIGIN` 设为 Pages 的来源（例如 `https://your-name.github.io`）。
 
 升级后，新告警邮件每分钟领取投递，自动发送最多三次。升级前已积压的邮件仍可在通知页手动重试。批量摘要按创建时的窗口结束时间结算。关键词、趋势和 AI 连通性测试共享每日预算；一次已经开始的调用可能使实际用量超过预算，后续调用会停止。
 

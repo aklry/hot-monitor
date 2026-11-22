@@ -1,11 +1,9 @@
 import { Body, Controller, Get, Patch, Post } from "@nestjs/common"
-import { AdminOnly } from "../admin.guard"
 import { AiUsageService } from "../ai/ai-usage.service"
 import { ContentAnalysisService } from "../ai/content-analysis.service"
 import { MailerService } from "../notifications/mailer.service"
 import { SettingsService } from "./settings.service"
 
-@AdminOnly()
 @Controller("settings")
 export class SettingsController {
   constructor(

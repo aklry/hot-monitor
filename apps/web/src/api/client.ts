@@ -1,36 +1,13 @@
-import { askForAdminToken } from "./admin-token"
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:4000"
 
-let adminToken: string | null = null
-
 async function request<T>(path: string, method: string, body?: unknown): Promise<T> {
-  const privileged = method !== "GET" || path === "/settings"
-  if (!privileged) return readResponse<T>(await fetch(API_BASE + path))
-  const payload = body === undefined ? undefined : JSON.stringify(body)
-  let token = adminToken
-  for (;;) {
-    const headers = new Headers()
-    if (payload !== undefined) headers.set("content-type", "application/json")
-    if (token) headers.set("authorization", "Bearer " + token)
-    const response = await fetch(API_BASE + path, {
-      method,
-      headers,
-      body: payload,
-      redirect: "error"
-    })
-    if (response.status !== 401) return readResponse<T>(response)
-    if (adminToken === token) adminToken = null
-    const url = new URL(API_BASE, window.location.href)
-    if (
-      !window.isSecureContext ||
-      (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
-    ) {
-      throw new Error("Use HTTPS for both the web app and the API to enter an administrator token.")
-    }
-    token = adminToken ?? (await askForAdminToken(Boolean(token)))
-    if (!token) throw new Error("Administrator access cancelled")
-    adminToken = token
-  }
+  if (method === "GET") return readResponse<T>(await fetch(API_BASE + path))
+  const response = await fetch(API_BASE + path, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  })
+  return readResponse<T>(response)
 }
 
 export const apiGet = <T>(path: string) => request<T>(path, "GET")

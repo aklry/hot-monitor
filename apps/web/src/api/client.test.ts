@@ -1,26 +1,23 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { adminTokenEvent, type TokenRequest } from "./admin-token"
+import { afterEach, expect, it, vi } from "vitest"
 import { apiGet, apiPost } from "./client"
 
 afterEach(() => vi.unstubAllGlobals())
-describe("administrator requests", () => {
-  it("retries a challenged operation once with the provided token and keeps public reads anonymous", async () => {
-    vi.stubGlobal("isSecureContext", true)
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response(null, { status: 401 }))
-      .mockResolvedValueOnce(Response.json({ ok: true }))
-      .mockResolvedValueOnce(Response.json([]))
-    vi.stubGlobal("fetch", fetchMock)
-    window.addEventListener(
-      adminTokenEvent,
-      (event) => (event as CustomEvent<TokenRequest>).detail.finish("admin-test"),
-      { once: true }
-    )
-    await expect(apiPost("/monitors", { keyword: "example" })).resolves.toEqual({ ok: true })
-    expect(fetchMock.mock.calls[1][1].headers.get("authorization")).toBe("Bearer admin-test")
-    expect(fetchMock.mock.calls[0][1].body).toBe(fetchMock.mock.calls[1][1].body)
-    await apiGet("/trends")
-    expect(fetchMock.mock.calls[2][1]?.headers?.has("authorization")).toBeFalsy()
-  })
+
+it("reads settings and sends scan requests without credentials", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(Response.json({ candidates: 0 }))
+  vi.stubGlobal("fetch", fetchMock)
+  await apiGet("/settings")
+  await apiPost("/trends/run-now", { scope: "AI" })
+  expect(fetchMock.mock.calls[0]).toEqual(["http://localhost:4000/settings"])
+  expect(fetchMock.mock.calls[1]).toEqual([
+    "http://localhost:4000/trends/run-now",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scope: "AI" })
+    }
+  ])
 })

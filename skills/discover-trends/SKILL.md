@@ -17,7 +17,7 @@ http://localhost:4000
 
 If the user provides another API base URL, use it.
 
-Include the configured administrator bearer token in the Authorization header for management requests. Use HTTPS for a remote API.
+Use HTTPS for a remote API.
 
 ## Workflow
 
