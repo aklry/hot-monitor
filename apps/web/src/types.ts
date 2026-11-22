@@ -83,6 +83,7 @@ export interface NotificationItem {
 }
 
 export interface NotificationRecord {
+  readAt?: string | null
   id: string
   type: string
   title: string

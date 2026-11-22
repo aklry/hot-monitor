@@ -2,13 +2,16 @@ import { Injectable, NotFoundException } from "@nestjs/common"
 import { TrendAnalysisService } from "../ai/trend-analysis.service"
 import { PrismaService } from "../database/prisma.service"
 import { SourcesService } from "../sources/sources.service"
-import { candidateHash } from "../sources/source-normalizer"
+import { storeCandidate } from "../sources/store-candidate"
+import { ActiveScans } from "../scheduler/active-scans"
 import { findMatchingTrend, resolveTrendStatus } from "./trend-lifecycle"
 import { filterCurrentTrendCandidates } from "./trend-recency"
 import { calculateTrendScore } from "./trend-score"
 
 @Injectable()
 export class TrendsService {
+  private readonly scans = new ActiveScans()
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sources: SourcesService,
@@ -47,7 +50,11 @@ export class TrendsService {
     return trend
   }
 
-  async runNow(scope: string, now = new Date()) {
+  runNow(scope: string, now = new Date()) {
+    return this.scans.run(scope, () => this.scan(scope, now))
+  }
+
+  private async scan(scope: string, now = new Date()) {
     const candidates = await this.sources.searchAll(scope)
     const current = filterCurrentTrendCandidates(candidates, now)
     const limited = current.candidates.slice(0, 30)
@@ -60,55 +67,32 @@ export class TrendsService {
 
     const items = []
     for (const candidate of limited) {
-      const hash = candidateHash(candidate.title, candidate.url)
-      const item = await this.prisma.collectedItem.upsert({
-        where: { hash },
-        update: {},
-        create: {
-          hash,
-          source: {
-            connectOrCreate: {
-              where: {
-                type_url: {
-                  type: candidate.sourceType,
-                  url: candidate.sourceName
-                }
-              },
-              create: {
-                name: candidate.sourceName,
-                type: candidate.sourceType,
-                url: candidate.sourceName
-              }
-            }
-          },
-          externalId: candidate.externalId,
-          title: candidate.title,
-          url: candidate.url,
-          author: candidate.author,
-          summary: candidate.summary,
-          content: candidate.content,
-          publishedAt: candidate.publishedAt ? new Date(candidate.publishedAt) : undefined
-        }
-      })
+      const item = await storeCandidate(this.prisma, candidate)
       items.push({
         ...item,
-        sourceName: candidate.sourceName,
-        sourceType: candidate.sourceType
+        sourceId: item.source.id,
+        sourceWeight: item.source.weight
       })
     }
 
-    const newest = items.reduce<Date>((acc, item) => {
+    const evidenceRows = this.buildEvidenceRows(items, analysis.evidence, analysis.whyNow)
+    const evidenceIds = new Set(evidenceRows.map((row) => row.itemId))
+    const evidenceItems = items.filter((item) => evidenceIds.has(item.id))
+    const weights = new Map(evidenceItems.map((item) => [item.sourceId, item.sourceWeight]))
+    const sourceCount = weights.size
+    const averageSourceWeight =
+      [...weights.values()].reduce((sum, weight) => sum + weight, 0) / sourceCount
+    const newest = evidenceItems.reduce<Date>((acc, item) => {
       const published = item.publishedAt ?? item.fetchedAt
       return published > acc ? published : acc
     }, new Date(0))
     const newestItemAgeHours = Math.max(0, (now.getTime() - newest.getTime()) / 36e5)
     const hotScore = calculateTrendScore({
       aiHotScore: analysis.hotScore,
-      sourceCount: new Set(limited.map((item) => item.sourceName)).size,
-      averageSourceWeight: 50,
+      sourceCount,
+      averageSourceWeight,
       newestItemAgeHours
     })
-    const sourceCount = new Set(limited.map((item) => item.sourceName)).size
 
     const existingTrends = await this.prisma.trendTopic.findMany({
       where: { scope },
@@ -116,7 +100,6 @@ export class TrendsService {
       take: 50
     })
     const matchingTrend = findMatchingTrend(existingTrends, analysis.title)
-    const evidenceRows = this.buildEvidenceRows(items, analysis.evidence, analysis.whyNow)
 
     await this.prisma.aiAnalysis.create({
       data: {
@@ -167,13 +150,13 @@ export class TrendsService {
         matchingTrend.id,
         hotScore,
         analysis.growthScore,
-        items.length,
+        evidenceRows.length,
         sourceCount,
         status,
         now
       )
 
-      return { trend, candidates: candidates.length, evidence: items.length, merged: true }
+      return { trend, candidates: candidates.length, evidence: evidenceRows.length, merged: true }
     }
 
     const status = resolveTrendStatus({
@@ -191,7 +174,7 @@ export class TrendsService {
         hotScore,
         growthScore: analysis.growthScore,
         status,
-        evidenceCount: items.length,
+        evidenceCount: evidenceRows.length,
         firstSeenAt: newest,
         lastSeenAt: now,
         evidences: {
@@ -205,13 +188,13 @@ export class TrendsService {
       trend.id,
       hotScore,
       analysis.growthScore,
-      items.length,
+      evidenceRows.length,
       sourceCount,
       status,
       now
     )
 
-    return { trend, candidates: candidates.length, evidence: items.length, merged: false }
+    return { trend, candidates: candidates.length, evidence: evidenceRows.length, merged: false }
   }
 
   private createSnapshot(
@@ -240,8 +223,8 @@ export class TrendsService {
     items: Array<{
       id: string
       url: string
-      sourceName?: string | null
-      sourceType?: string | null
+      sourceId: string
+      sourceWeight: number
     }>,
     evidence: Array<{ itemUrl: string; reason: string }>,
     fallbackReason: string
@@ -259,22 +242,22 @@ export class TrendsService {
 
       rows.push({
         itemId: item.id,
-        sourceWeight: 50,
+        sourceWeight: item.sourceWeight,
         aiReason: entry.reason
       })
       seenItemIds.add(item.id)
-      seenSourceKeys.add(this.evidenceSourceKey(item))
+      seenSourceKeys.add(item.sourceId)
     }
 
     for (const item of items) {
-      const sourceKey = this.evidenceSourceKey(item)
+      const sourceKey = item.sourceId
       if (seenItemIds.has(item.id) || seenSourceKeys.has(sourceKey)) {
         continue
       }
 
       rows.push({
         itemId: item.id,
-        sourceWeight: 50,
+        sourceWeight: item.sourceWeight,
         aiReason: fallbackReason
       })
       seenItemIds.add(item.id)
@@ -291,21 +274,13 @@ export class TrendsService {
 
       rows.push({
         itemId: item.id,
-        sourceWeight: 50,
+        sourceWeight: item.sourceWeight,
         aiReason: fallbackReason
       })
       seenItemIds.add(item.id)
     }
 
     return rows
-  }
-
-  private evidenceSourceKey(item: {
-    id: string
-    sourceName?: string | null
-    sourceType?: string | null
-  }) {
-    return `${item.sourceType ?? "unknown"}:${item.sourceName ?? item.id}`
   }
 
   private async upsertEvidenceRows(

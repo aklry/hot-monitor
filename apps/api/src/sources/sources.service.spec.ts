@@ -11,6 +11,7 @@ jest.mock("./rss.adapter", () => ({
   }
 }))
 
+import { RssAdapter } from "./rss.adapter"
 import { SourcesService } from "./sources.service"
 
 function createService(source: { id: string; name: string; type: string; url: string | null }) {
@@ -53,6 +54,34 @@ describe("SourcesService", () => {
     await expect(service.testSource("source-2", "ai")).rejects.toThrow(
       "X_BEARER_TOKEN is required for X Recent Search"
     )
+  })
+
+  it("keeps the configured source ID when normalizing collected articles", async () => {
+    const search = jest.spyOn(RssAdapter.prototype, "search").mockResolvedValue([
+      {
+        sourceType: "rss",
+        sourceName: "Feed",
+        title: "Article",
+        url: "https://example.com/article?utm_source=rss"
+      }
+    ])
+    try {
+      const prisma = {
+        source: {
+          findMany: jest
+            .fn()
+            .mockResolvedValue([
+              { id: "real-feed", type: "rss", name: "Feed", url: "https://example.com/feed" }
+            ])
+        }
+      }
+      const service = new SourcesService(prisma as never, {} as never)
+      await expect(service.searchAll("article")).resolves.toEqual([
+        expect.objectContaining({ sourceId: "real-feed", url: "https://example.com/article" })
+      ])
+    } finally {
+      search.mockRestore()
+    }
   })
 
   it("deletes a source by id", async () => {

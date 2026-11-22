@@ -67,7 +67,7 @@ export class TrendAnalysisService {
       evidence
     ].join("\n")
 
-    const result = await this.deepSeek.completeJson(prompt)
+    const result = await this.deepSeek.completeJson(prompt, { strict: true })
     return {
       analysis: parseAiJson(result.content, createTrendAnalysisResponseSchema(items)),
       usage: {

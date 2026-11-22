@@ -15,12 +15,13 @@ export class DashboardService {
         this.prisma.notification.count({
           where: {
             type: "keyword_hit",
+            channel: "in_app",
             status: { not: "buffered" },
             createdAt: { gte: startOfDay }
           }
         }),
         this.prisma.notification.count({
-          where: { type: "risk_alert", status: { not: "read" } }
+          where: { type: "risk_alert", channel: "in_app", readAt: null }
         }),
         this.prisma.trendTopic.findMany({
           orderBy: [{ hotScore: "desc" }, { lastSeenAt: "desc" }],

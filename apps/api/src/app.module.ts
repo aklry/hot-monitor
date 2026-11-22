@@ -1,3 +1,5 @@
+import { APP_GUARD } from "@nestjs/core"
+import { AdminGuard } from "./admin.guard"
 import { Module } from "@nestjs/common"
 import { ConfigModule } from "@nestjs/config"
 import { ScheduleModule } from "@nestjs/schedule"
@@ -27,6 +29,7 @@ import { TrendsModule } from "./trends/trends.module"
     SourcesModule,
     TrendsModule
   ],
-  controllers: [HealthController]
+  controllers: [HealthController],
+  providers: [{ provide: APP_GUARD, useClass: AdminGuard }]
 })
 export class AppModule {}

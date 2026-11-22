@@ -155,13 +155,30 @@ model Notification {
   relatedItem    CollectedItem? @relation(fields: [relatedItemId], references: [id], onDelete: SetNull)
   relatedTrendId String?
   relatedTrend   TrendTopic?    @relation(fields: [relatedTrendId], references: [id], onDelete: SetNull)
+  monitorId      String?
+  batchEndsAt    DateTime?
+  readAt         DateTime?
+  attempts       Int            @default(0)
+  nextAttemptAt  DateTime?
   batchId        String?
   createdAt      DateTime       @default(now())
   sentAt         DateTime?
   error          String?
 
+  @@unique([monitorId, relatedItemId, type, channel])
   @@index([channel])
   @@index([status])
   @@index([createdAt])
   @@index([batchId])
+  @@index([channel, status, nextAttemptAt])
+}
+
+model AiUsage {
+  id               String   @id @default(cuid())
+  promptTokens     Int
+  completionTokens Int
+  totalTokens      Int
+  createdAt        DateTime @default(now())
+
+  @@index([createdAt])
 }

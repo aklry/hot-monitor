@@ -3,8 +3,8 @@ import type { CollectedCandidate } from "@hots-monitor/shared"
 export const TREND_RECENCY_WINDOW_DAYS = 30
 export const TREND_RECENCY_WINDOW_HOURS = TREND_RECENCY_WINDOW_DAYS * 24
 
-export interface TrendRecencyResult {
-  candidates: CollectedCandidate[]
+export interface TrendRecencyResult<T extends CollectedCandidate = CollectedCandidate> {
+  candidates: T[]
   recentDatedCount: number
 }
 
@@ -22,10 +22,10 @@ function publishedAgeHours(candidate: CollectedCandidate, now: Date): number | u
   return (now.getTime() - timestamp) / 36e5
 }
 
-export function filterCurrentTrendCandidates(
-  candidates: CollectedCandidate[],
+export function filterCurrentTrendCandidates<T extends CollectedCandidate>(
+  candidates: T[],
   now = new Date()
-): TrendRecencyResult {
+): TrendRecencyResult<T> {
   let recentDatedCount = 0
   const currentCandidates = candidates.filter((candidate) => {
     const ageHours = publishedAgeHours(candidate, now)

@@ -1,6 +1,5 @@
 import { BadRequestException, Injectable } from "@nestjs/common"
 import { ConfigService } from "@nestjs/config"
-import type { CollectedCandidate } from "@hots-monitor/shared"
 import { PrismaService } from "../database/prisma.service"
 import { GithubTrendingAdapter } from "./github-trending.adapter"
 import { HackerNewsAdapter } from "./hacker-news.adapter"
@@ -51,10 +50,14 @@ export class SourcesService {
     }
   }
 
-  async searchAll(query: string): Promise<CollectedCandidate[]> {
+  async searchAll(query: string) {
     const sources = await this.prisma.source.findMany({ where: { enabled: true } })
-    const adapters = sources.map((source) => this.adapterForSource(source))
-    const settled = await Promise.allSettled(adapters.map((adapter) => adapter.search(query)))
+    const settled = await Promise.allSettled(
+      sources.map(async (source) => {
+        const items = await this.adapterForSource(source).search(query)
+        return items.map((item) => ({ ...item, sourceId: source.id }))
+      })
+    )
     const items = settled.flatMap((result) => (result.status === "fulfilled" ? result.value : []))
     return dedupeCandidates(items)
   }

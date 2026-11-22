@@ -10,11 +10,13 @@ describe("NotificationsService", () => {
         findUniqueOrThrow: jest.fn().mockResolvedValue({
           id: "n1",
           channel: "email",
+          status: "pending",
+          attempts: 0,
           title: "Title",
           message: "Message",
           target: "to@example.com"
         }),
-        update: jest.fn()
+        updateMany: jest.fn().mockResolvedValue({ count: 1 })
       }
     }
     const mailer = {
@@ -24,9 +26,9 @@ describe("NotificationsService", () => {
 
     await service.retry("n1")
 
-    expect(prisma.notification.update).toHaveBeenCalledWith({
-      where: { id: "n1" },
-      data: { status: "failed", error: "SMTP failed" }
+    expect(prisma.notification.updateMany).toHaveBeenCalledWith({
+      where: { id: "n1", status: "sending", attempts: 1 },
+      data: { status: "failed", error: "SMTP failed", nextAttemptAt: expect.any(Date) }
     })
   })
   it("includes the related item when creating notifications", async () => {

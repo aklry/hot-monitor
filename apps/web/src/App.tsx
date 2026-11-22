@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Navigate, NavLink, Route, Routes, useLocation } from "react-router"
 import { Bell, Database, Gauge, Radio, Radar, Search, Settings, Zap } from "lucide-react"
+import { AdminTokenDialog } from "./AdminTokenDialog"
 import { notificationStream } from "$/api/client"
 import type { NotificationRecord } from "$/types"
 import { DashboardPage } from "$/pages/Dashboard/DashboardPage"
@@ -65,6 +66,7 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <AdminTokenDialog />
       <aside className="side-nav">
         <div className="brand-mark">
           <Radio size={21} />

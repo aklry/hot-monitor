@@ -50,6 +50,7 @@ describe("TrendsService", () => {
   it("updates a matching trend and records a lifecycle snapshot", async () => {
     const item = {
       id: "item-1",
+      source: { id: "source-1", weight: 75 },
       publishedAt: new Date("2026-06-24T10:00:00.000Z"),
       fetchedAt: new Date("2026-06-24T10:05:00.000Z"),
       url: "https://example.com/agent-tools"
@@ -69,7 +70,7 @@ describe("TrendsService", () => {
     const updatedTrend = {
       ...existingTrend,
       title: "AI agent tools reshape developer workflows",
-      hotScore: 69,
+      hotScore: 74,
       growthScore: 61,
       evidenceCount: 3,
       status: "surging",
@@ -129,7 +130,7 @@ describe("TrendsService", () => {
         data: expect.objectContaining({
           title: "AI agent tools reshape developer workflows",
           status: "surging",
-          hotScore: 69,
+          hotScore: 74,
           growthScore: 61,
           evidenceCount: 3,
           lastSeenAt: now
@@ -147,13 +148,13 @@ describe("TrendsService", () => {
         }
       },
       update: {
-        sourceWeight: 50,
+        sourceWeight: 75,
         aiReason: "New evidence confirms acceleration."
       },
       create: {
         trendTopicId: existingTrend.id,
         itemId: item.id,
-        sourceWeight: 50,
+        sourceWeight: 75,
         aiReason: "New evidence confirms acceleration."
       }
     })
@@ -189,7 +190,7 @@ describe("TrendsService", () => {
     expect(prisma.trendSnapshot.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         trendTopicId: existingTrend.id,
-        hotScore: 69,
+        hotScore: 74,
         growthScore: 61,
         evidenceCount: 1,
         sourceCount: 1,
@@ -203,6 +204,7 @@ describe("TrendsService", () => {
     const xUrl = "https://x.com/i/web/status/123"
     const candidates = [
       ...Array.from({ length: 10 }, (_, index) => ({
+        sourceId: "github",
         sourceName: "GitHub Trending",
         sourceType: "github_trending",
         externalId: `github-${index}`,
@@ -212,6 +214,7 @@ describe("TrendsService", () => {
         publishedAt: "2026-06-24T10:00:00.000Z"
       })),
       {
+        sourceId: "x",
         sourceName: "X",
         sourceType: "x",
         externalId: "x-item",
@@ -238,6 +241,7 @@ describe("TrendsService", () => {
       collectedItem: {
         upsert: jest.fn(async ({ create }) => ({
           id: create.externalId,
+          source: { id: create.sourceId, weight: 50 },
           url: create.url,
           publishedAt: create.publishedAt,
           fetchedAt: create.publishedAt
@@ -275,7 +279,11 @@ describe("TrendsService", () => {
     }
     const service = new TrendsService(prisma as never, sources as never, trendAnalysis as never)
 
-    await service.runNow("ai programming", now)
+    const result = await service.runNow("ai programming", now)
+    expect(result).toMatchObject({ candidates: 11, evidence: 10 })
+    expect(prisma.trendSnapshot.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ evidenceCount: 10, sourceCount: 2 })
+    })
 
     expect(prisma.trendEvidence.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -298,6 +306,7 @@ describe("TrendsService", () => {
     const xUrl = "https://x.com/i/web/status/456"
     const candidates = [
       ...Array.from({ length: 10 }, (_, index) => ({
+        sourceId: "github",
         sourceName: "GitHub Trending",
         sourceType: "github_trending",
         externalId: `github-${index}`,
@@ -307,6 +316,7 @@ describe("TrendsService", () => {
         publishedAt: "2026-06-24T10:00:00.000Z"
       })),
       {
+        sourceId: "x",
         sourceName: "X",
         sourceType: "x",
         externalId: "x-item",
@@ -333,6 +343,7 @@ describe("TrendsService", () => {
       collectedItem: {
         upsert: jest.fn(async ({ create }) => ({
           id: create.externalId,
+          source: { id: create.sourceId, weight: 50 },
           url: create.url,
           publishedAt: create.publishedAt,
           fetchedAt: create.publishedAt

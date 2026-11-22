@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common"
 import { ConfigService } from "@nestjs/config"
 import OpenAI from "openai"
+import { AiUsageService, AiBudgetExceeded } from "./ai-usage.service"
 
 export interface CompletionResult {
   content: string
@@ -13,7 +14,12 @@ export interface CompletionResult {
 export class DeepSeekClient {
   private readonly client: OpenAI
 
-  constructor(private readonly config: ConfigService) {
+  private pending: Promise<void> = Promise.resolve()
+
+  constructor(
+    private readonly config: ConfigService,
+    private readonly usage: AiUsageService
+  ) {
     this.client = new OpenAI({
       apiKey: this.config.get<string>("DEEPSEEK_API_KEY"),
       baseURL: this.config.get<string>("DEEPSEEK_BASE_URL") ?? "https://api.deepseek.com"
@@ -21,6 +27,18 @@ export class DeepSeekClient {
   }
 
   async completeJson(prompt: string, options?: { strict?: boolean }): Promise<CompletionResult> {
+    const request = this.pending.then(async () => {
+      if (!(await this.usage.isWithinBudget())) throw new AiBudgetExceeded()
+      return this.request(prompt, options)
+    })
+    this.pending = request.then(
+      () => undefined,
+      () => undefined
+    )
+    return request
+  }
+
+  private async request(prompt: string, options?: { strict?: boolean }): Promise<CompletionResult> {
     const model = options?.strict
       ? this.config.get<string>("DEEPSEEK_STRICT_MODEL")
       : this.config.get<string>("DEEPSEEK_MODEL")
@@ -38,11 +56,12 @@ export class DeepSeekClient {
     })
 
     const usage = completion.usage
-    return {
-      content: completion.choices[0]?.message?.content ?? "{}",
+    const tokens = {
       promptTokens: usage?.prompt_tokens ?? 0,
       completionTokens: usage?.completion_tokens ?? 0,
       totalTokens: usage?.total_tokens ?? 0
     }
+    await this.usage.recordUsage(tokens)
+    return { content: completion.choices[0]?.message?.content ?? "{}", ...tokens }
   }
 }

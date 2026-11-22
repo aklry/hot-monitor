@@ -1,17 +1,24 @@
 import { Injectable, Logger, NotFoundException } from "@nestjs/common"
 import { CreateMonitorSchema, UpdateMonitorSchema } from "@hots-monitor/shared"
-import type { CreateMonitorInput, UpdateMonitorInput } from "@hots-monitor/shared"
+import type {
+  CreateMonitorInput,
+  UpdateMonitorInput,
+  ParsedKeywordAnalysis
+} from "@hots-monitor/shared"
 import { ContentAnalysisService } from "../ai/content-analysis.service"
-import { AiUsageService } from "../ai/ai-usage.service"
+import { AiBudgetExceeded } from "../ai/ai-usage.service"
 import { PrismaService } from "../database/prisma.service"
 import { NotificationBatchService } from "../notifications/notification-batch.service"
 import { NotificationsService } from "../notifications/notifications.service"
 import { SourcesService } from "../sources/sources.service"
-import { candidateHash } from "../sources/source-normalizer"
+import { storeCandidate } from "../sources/store-candidate"
+import { ActiveScans } from "../scheduler/active-scans"
 import { shouldNotifyKeywordHit, shouldNotifyRiskAlert } from "./monitor-thresholds"
 
 @Injectable()
 export class MonitorsService {
+  private readonly scans = new ActiveScans()
+
   private readonly logger = new Logger(MonitorsService.name)
 
   constructor(
@@ -19,8 +26,7 @@ export class MonitorsService {
     private readonly sources: SourcesService,
     private readonly contentAnalysis: ContentAnalysisService,
     private readonly notifications: NotificationsService,
-    private readonly batchService: NotificationBatchService,
-    private readonly aiUsage: AiUsageService
+    private readonly batchService: NotificationBatchService
   ) {}
 
   list() {
@@ -41,7 +47,11 @@ export class MonitorsService {
     return this.prisma.monitorKeyword.delete({ where: { id } })
   }
 
-  async runNow(id: string) {
+  runNow(id: string) {
+    return this.scans.run(id, () => this.scan(id))
+  }
+
+  private async scan(id: string) {
     const monitor = await this.prisma.monitorKeyword.findUnique({ where: { id } })
     if (!monitor) {
       throw new NotFoundException("Monitor not found")
@@ -59,36 +69,7 @@ export class MonitorsService {
         continue
       }
 
-      const hash = candidateHash(candidate.title, candidate.url)
-      const item = await this.prisma.collectedItem.upsert({
-        where: { hash },
-        update: {},
-        create: {
-          hash,
-          source: {
-            connectOrCreate: {
-              where: {
-                type_url: {
-                  type: candidate.sourceType,
-                  url: candidate.sourceName
-                }
-              },
-              create: {
-                name: candidate.sourceName,
-                type: candidate.sourceType,
-                url: candidate.sourceName
-              }
-            }
-          },
-          externalId: candidate.externalId,
-          title: candidate.title,
-          url: candidate.url,
-          author: candidate.author,
-          summary: candidate.summary,
-          content: candidate.content,
-          publishedAt: candidate.publishedAt ? new Date(candidate.publishedAt) : undefined
-        }
-      })
+      const item = await storeCandidate(this.prisma, candidate)
 
       const cached = await this.prisma.aiAnalysis.findFirst({
         where: {
@@ -98,82 +79,66 @@ export class MonitorsService {
         },
         orderBy: { createdAt: "desc" }
       })
+      let analysis: ParsedKeywordAnalysis
       if (cached) {
-        const analysis = JSON.parse(cached.rawJson)
-        if (shouldNotifyRiskAlert(analysis)) {
-          await this.createRiskNotifications(
-            item.id,
-            monitor.keyword,
-            analysis.topic,
-            analysis.reason
-          )
-          notifications += 1
-        } else if (shouldNotifyKeywordHit(analysis)) {
-          await this.batchService.bufferHit(
-            monitor.id,
-            monitor.keyword,
-            item.id,
-            analysis.topic,
-            analysis.reason
-          )
-          notifications += 1
+        analysis = JSON.parse(cached.rawJson)
+      } else {
+        let result
+        try {
+          result = await this.contentAnalysis.analyzeKeyword({
+            keyword: monitor.keyword,
+            scope: monitor.scope,
+            title: candidate.title,
+            url: candidate.url,
+            summary: candidate.summary,
+            content: candidate.content
+          })
+        } catch (error) {
+          if (!(error instanceof AiBudgetExceeded)) throw error
+          this.logger.warn(error.message)
+          break
         }
-        analyzed += 1
-        continue
+        analysis = result.analysis
+        const usage = result.usage
+        totalTokens += usage.totalTokens
+        await this.prisma.aiAnalysis.create({
+          data: {
+            itemId: item.id,
+            keywordId: monitor.id,
+            taskType: "keyword_monitor",
+            model: "deepseek",
+            isRelevant: analysis.isRelevant,
+            isImpersonation: analysis.isImpersonation,
+            confidence: analysis.confidence,
+            riskLevel: analysis.riskLevel,
+            topic: analysis.topic,
+            reason: analysis.reason,
+            rawJson: JSON.stringify(analysis),
+            promptTokens: usage.promptTokens,
+            completionTokens: usage.completionTokens,
+            totalTokens: usage.totalTokens
+          }
+        })
       }
-
-      if (!(await this.aiUsage.isWithinBudget())) {
-        this.logger.warn("AI daily token budget exhausted, skipping remaining candidates")
-        break
-      }
-
-      const { analysis, usage } = await this.contentAnalysis.analyzeKeyword({
-        keyword: monitor.keyword,
-        scope: monitor.scope,
-        title: candidate.title,
-        url: candidate.url,
-        summary: candidate.summary,
-        content: candidate.content
-      })
-      analyzed += 1
-      totalTokens += usage.totalTokens
-
-      await this.prisma.aiAnalysis.create({
-        data: {
-          itemId: item.id,
-          keywordId: monitor.id,
-          taskType: "keyword_monitor",
-          model: "deepseek",
-          isRelevant: analysis.isRelevant,
-          isImpersonation: analysis.isImpersonation,
-          confidence: analysis.confidence,
-          riskLevel: analysis.riskLevel,
-          topic: analysis.topic,
-          reason: analysis.reason,
-          rawJson: JSON.stringify(analysis),
-          promptTokens: usage.promptTokens,
-          completionTokens: usage.completionTokens,
-          totalTokens: usage.totalTokens
-        }
-      })
-
+      analyzed++
       if (shouldNotifyRiskAlert(analysis)) {
-        await this.createRiskNotifications(
+        const created = await this.createRiskNotifications(
+          monitor.id,
           item.id,
           monitor.keyword,
           analysis.topic,
           analysis.reason
         )
-        notifications += 1
+        notifications += Number(created)
       } else if (shouldNotifyKeywordHit(analysis)) {
-        await this.batchService.bufferHit(
+        const created = await this.batchService.bufferHit(
           monitor.id,
           monitor.keyword,
           item.id,
           analysis.topic,
           analysis.reason
         )
-        notifications += 1
+        notifications += Number(Boolean(created))
       }
     }
 
@@ -186,37 +151,26 @@ export class MonitorsService {
   }
 
   private async createRiskNotifications(
+    monitorId: string,
     itemId: string,
     keyword: string,
     topic: string,
     reason: string
   ) {
-    await Promise.all([
-      this.notifications.create({
+    let created = false
+    for (const channel of ["in_app", "browser", "email"]) {
+      const row = await this.notifications.createOnce({
+        monitorId,
         type: "risk_alert",
         title: `Risk alert: ${keyword}`,
         message: `${topic}: ${reason}`,
-        channel: "in_app",
-        status: "sent",
-        relatedItemId: itemId
-      }),
-      this.notifications.create({
-        type: "risk_alert",
-        title: `Risk alert: ${keyword}`,
-        message: `${topic}: ${reason}`,
-        channel: "browser",
-        status: "pending",
-        relatedItemId: itemId
-      }),
-      this.notifications.create({
-        type: "risk_alert",
-        title: `Risk alert: ${keyword}`,
-        message: `${topic}: ${reason}`,
-        channel: "email",
-        status: "pending",
+        channel,
+        status: channel === "in_app" ? "sent" : "pending",
         relatedItemId: itemId
       })
-    ])
+      if (row) created = true
+    }
+    return created
   }
 }
 

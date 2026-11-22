@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common"
+import { Injectable, Logger } from "@nestjs/common"
 import { Subject } from "rxjs"
 import { PrismaService } from "../database/prisma.service"
 import { MailerService } from "./mailer.service"
@@ -12,11 +12,15 @@ export interface CreateNotificationInput {
   target?: string
   relatedItemId?: string
   relatedTrendId?: string
+  monitorId?: string
+  batchEndsAt?: Date
   batchId?: string
 }
 
 @Injectable()
 export class NotificationsService {
+  private readonly logger = new Logger(NotificationsService.name)
+  private readonly maxAttempts = 3
   private readonly stream = new Subject<MessageEvent>()
 
   constructor(
@@ -35,14 +39,30 @@ export class NotificationsService {
         target: input.target,
         relatedItemId: input.relatedItemId,
         relatedTrendId: input.relatedTrendId,
-        batchId: input.batchId
+        batchId: input.batchId,
+        monitorId: input.monitorId,
+        batchEndsAt: input.batchEndsAt,
+        nextAttemptAt: input.channel === "email" ? new Date() : undefined
       },
       include: {
         relatedItem: true
       }
     })
-    this.stream.next({ data: notification } as MessageEvent)
+    if (notification.status !== "buffered") this.publish(notification)
     return notification
+  }
+
+  publish(notification: unknown) {
+    this.stream.next({ data: notification } as MessageEvent)
+  }
+
+  async createOnce(input: CreateNotificationInput & { monitorId: string; relatedItemId: string }) {
+    try {
+      return await this.create(input)
+    } catch (error) {
+      if ((error as { code?: string }).code === "P2002") return null
+      throw error
+    }
   }
 
   list() {
@@ -59,7 +79,7 @@ export class NotificationsService {
   async markRead(id: string) {
     return this.prisma.notification.update({
       where: { id },
-      data: { status: "read" }
+      data: { readAt: new Date() }
     })
   }
 
@@ -83,30 +103,83 @@ export class NotificationsService {
     } as MessageEvent)
   }
 
+  async deliverDueEmails(now = new Date()) {
+    const due = await this.prisma.notification.findMany({
+      where: {
+        channel: "email",
+        nextAttemptAt: { lte: now },
+        status: { in: ["pending", "failed", "sending"] }
+      },
+      orderBy: { nextAttemptAt: "asc" },
+      take: 25,
+      select: { id: true }
+    })
+    for (const { id } of due) {
+      try {
+        await this.deliver(id, false)
+      } catch (error) {
+        this.logger.error(`Email delivery ${id} failed: ${(error as Error).message}`)
+      }
+    }
+  }
+
   async retry(id: string) {
-    const notification = await this.prisma.notification.findUniqueOrThrow({ where: { id } })
-    if (notification.channel !== "email") {
+    return this.deliver(id, true)
+  }
+
+  private async deliver(id: string, manual: boolean) {
+    const row = await this.prisma.notification.findUniqueOrThrow({ where: { id } })
+    if (row.channel !== "email") {
       return this.prisma.notification.update({
         where: { id },
         data: { status: "pending", error: null }
       })
     }
-
-    try {
-      await this.mailer.send({
-        to: notification.target,
-        subject: notification.title,
-        text: notification.message
+    const now = new Date()
+    const due = row.nextAttemptAt && row.nextAttemptAt <= now
+    if (
+      !["failed", "pending", "sending"].includes(row.status) ||
+      (!manual && !due) ||
+      (row.status === "sending" && !due)
+    )
+      return row
+    const where = { id, status: row.status, attempts: row.attempts }
+    if (!manual && row.attempts >= this.maxAttempts) {
+      await this.prisma.notification.updateMany({
+        where,
+        data: { status: "failed", nextAttemptAt: null, error: "Delivery attempts exhausted" }
       })
-      return this.prisma.notification.update({
-        where: { id },
-        data: { status: "sent", sentAt: new Date(), error: null }
-      })
-    } catch (error) {
-      return this.prisma.notification.update({
-        where: { id },
-        data: { status: "failed", error: (error as Error).message }
+      return this.prisma.notification.findUniqueOrThrow({ where: { id } })
+    }
+    const attempt = row.attempts + 1
+    const claim = await this.prisma.notification.updateMany({
+      where,
+      data: {
+        status: "sending",
+        attempts: attempt,
+        nextAttemptAt: new Date(now.getTime() + 10 * 60_000)
+      }
+    })
+    if (claim.count) {
+      const owner = { id, status: "sending", attempts: attempt }
+      let failure: string | undefined
+      try {
+        await this.mailer.send({ to: row.target, subject: row.title, text: row.message })
+      } catch (error) {
+        failure = (error as Error).message || "SMTP delivery failed"
+      }
+      await this.prisma.notification.updateMany({
+        where: owner,
+        data: failure
+          ? {
+              status: "failed",
+              error: failure,
+              nextAttemptAt:
+                attempt < this.maxAttempts ? new Date(Date.now() + attempt * 60_000) : null
+            }
+          : { status: "sent", sentAt: new Date(), error: null, nextAttemptAt: null }
       })
     }
+    return this.prisma.notification.findUniqueOrThrow({ where: { id } })
   }
 }

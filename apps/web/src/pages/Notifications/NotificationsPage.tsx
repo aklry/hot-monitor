@@ -46,11 +46,13 @@ export function NotificationsPage() {
               )}
               <small>
                 {item.channel} / {item.status}
+                {item.readAt ? " / read" : ""}
                 {item.error ? ` / ${item.error}` : ""}
               </small>
             </div>
             <div className="row-actions">
               <button
+                disabled={Boolean(item.readAt)}
                 onClick={async () => {
                   await apiPatch(`/notifications/${item.id}/read`)
                   await load()
@@ -58,7 +60,7 @@ export function NotificationsPage() {
               >
                 Read
               </button>
-              {item.channel === "email" && (
+              {item.channel === "email" && ["pending", "failed"].includes(item.status) && (
                 <button
                   onClick={async () => {
                     await apiPost(`/notifications/${item.id}/retry`)

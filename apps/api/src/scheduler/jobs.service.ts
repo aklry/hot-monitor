@@ -1,14 +1,18 @@
 import { Injectable, Logger } from "@nestjs/common"
 import { Cron, CronExpression } from "@nestjs/schedule"
 import { PrismaService } from "../database/prisma.service"
+import { AiBudgetExceeded } from "../ai/ai-usage.service"
 import { MonitorsService } from "../monitors/monitors.service"
 import { NotificationBatchService } from "../notifications/notification-batch.service"
+import { NotificationsService } from "../notifications/notifications.service"
 import { SettingsService } from "../settings/settings.service"
 import { TrendsService } from "../trends/trends.service"
 
 @Injectable()
 export class JobsService {
   private readonly logger = new Logger(JobsService.name)
+  private ticking = false
+  private delivering = false
   private lastTrendRunAt: Date | null = null
 
   constructor(
@@ -16,14 +20,32 @@ export class JobsService {
     private readonly monitors: MonitorsService,
     private readonly trends: TrendsService,
     private readonly settings: SettingsService,
+    private readonly notifications: NotificationsService,
     private readonly batchService: NotificationBatchService
   ) {}
 
   @Cron(CronExpression.EVERY_MINUTE)
   async tick() {
-    await this.runDueMonitors()
-    await this.runDueTrendDiscovery()
-    await this.flushDueBatches()
+    if (this.ticking) return
+    this.ticking = true
+    try {
+      await this.runDueMonitors()
+      await this.runDueTrendDiscovery()
+    } finally {
+      this.ticking = false
+    }
+  }
+
+  @Cron(CronExpression.EVERY_MINUTE)
+  async deliverNotifications() {
+    if (this.delivering) return
+    this.delivering = true
+    try {
+      await this.flushDueBatches()
+      await this.notifications.deliverDueEmails()
+    } finally {
+      this.delivering = false
+    }
   }
 
   private async runDueMonitors() {
@@ -68,6 +90,11 @@ export class JobsService {
       await this.trends.runNow(scope)
       this.lastTrendRunAt = now
     } catch (error) {
+      if (error instanceof AiBudgetExceeded) {
+        this.lastTrendRunAt = now
+        this.logger.warn(error.message)
+        return
+      }
       this.logger.error(`Trend discovery failed: ${(error as Error).message}`)
     }
   }

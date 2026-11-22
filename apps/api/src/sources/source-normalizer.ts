@@ -28,9 +28,9 @@ export function candidateHash(title: string, url: string): string {
   return createHash("sha256").update(`${normalizedTitle}|${normalizedUrl}`).digest("hex")
 }
 
-export function dedupeCandidates(items: CollectedCandidate[]): CollectedCandidate[] {
+export function dedupeCandidates<T extends CollectedCandidate>(items: T[]): T[] {
   const seen = new Set<string>()
-  const deduped: CollectedCandidate[] = []
+  const deduped: T[] = []
 
   for (const item of items) {
     const key = candidateHash(item.title, item.url)

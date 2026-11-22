@@ -1,11 +1,15 @@
-import { Injectable, Logger } from "@nestjs/common"
+import { Injectable, HttpException, HttpStatus } from "@nestjs/common"
 import { PrismaService } from "../database/prisma.service"
 import { SettingsService } from "../settings/settings.service"
 
+export class AiBudgetExceeded extends HttpException {
+  constructor() {
+    super("AI daily token budget exhausted", HttpStatus.TOO_MANY_REQUESTS)
+  }
+}
+
 @Injectable()
 export class AiUsageService {
-  private readonly logger = new Logger(AiUsageService.name)
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly settings: SettingsService
@@ -15,7 +19,7 @@ export class AiUsageService {
     const startOfDay = new Date(now)
     startOfDay.setHours(0, 0, 0, 0)
 
-    const result = await this.prisma.aiAnalysis.aggregate({
+    const result = await this.prisma.aiUsage.aggregate({
       where: { createdAt: { gte: startOfDay } },
       _sum: { totalTokens: true, promptTokens: true, completionTokens: true },
       _count: true
@@ -44,8 +48,6 @@ export class AiUsageService {
   }
 
   async recordUsage(data: { promptTokens: number; completionTokens: number; totalTokens: number }) {
-    this.logger.debug(
-      `AI usage: ${data.totalTokens} tokens (${data.promptTokens} prompt + ${data.completionTokens} completion)`
-    )
+    await this.prisma.aiUsage.create({ data })
   }
 }
