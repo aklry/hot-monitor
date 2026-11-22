@@ -5,7 +5,7 @@ version: "3.8"
 
 services:
   rsshub:
-    image: diygod/rsshub:latest
+    image: diygod/rsshub:chromium-bundled
     container_name: hots-monitor-rsshub-dev
     restart: unless-stopped
     ports:

@@ -14,7 +14,7 @@ services:
 
   # Optional: RSSHub for RSS feeds
   rsshub:
-    image: diygod/rsshub:latest
+    image: diygod/rsshub:chromium-bundled
     container_name: hots-monitor-rsshub
     restart: unless-stopped
     ports:
