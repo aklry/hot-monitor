@@ -13,7 +13,7 @@ export function SourcesPage() {
   const load = () => apiGet<SourceRecord[]>("/sources").then(setSources)
 
   useEffect(() => {
-    void load()
+    void load().catch((error: Error) => setMessage(error.message))
   }, [])
 
   async function add(event: FormEvent) {
@@ -40,7 +40,10 @@ export function SourcesPage() {
 
   return (
     <section className="sources-page">
-      <form className="panel form-grid" onSubmit={add}>
+      <form
+        className="panel form-grid"
+        onSubmit={(event) => add(event).catch((error: Error) => setMessage(error.message))}
+      >
         <label>
           RSS name
           <input value={name} onChange={(event) => setName(event.target.value)} required />
@@ -76,10 +79,11 @@ export function SourcesPage() {
                 Test
               </button>
               <button
-                onClick={async () => {
-                  await apiPatch(`/sources/${source.id}`, { enabled: !source.enabled })
-                  await load()
-                }}
+                onClick={() =>
+                  apiPatch(`/sources/${source.id}`, { enabled: !source.enabled })
+                    .then(load)
+                    .catch((error: Error) => setMessage(error.message))
+                }
               >
                 {source.enabled ? "Disable" : "Enable"}
               </button>

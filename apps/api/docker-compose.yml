@@ -3,6 +3,8 @@ services:
     build:
       context: ../..
       dockerfile: apps/api/Dockerfile
+      args:
+        NODE_IMAGE: "${NODE_IMAGE:-node:22-alpine}"
     image: hots-monitor-api:latest
     container_name: hots-monitor-api
     restart: unless-stopped

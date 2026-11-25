@@ -12,7 +12,7 @@ export function MonitorsPage() {
   const load = () => apiGet<MonitorKeyword[]>("/monitors").then(setMonitors)
 
   useEffect(() => {
-    void load()
+    void load().catch((error: Error) => setMessage(error.message))
   }, [])
 
   async function submit(event: FormEvent) {
@@ -34,7 +34,10 @@ export function MonitorsPage() {
 
   return (
     <section className="monitors-page">
-      <form className="panel form-grid" onSubmit={submit}>
+      <form
+        className="panel form-grid"
+        onSubmit={(event) => submit(event).catch((error: Error) => setMessage(error.message))}
+      >
         <label>
           Keyword
           <input value={keyword} onChange={(event) => setKeyword(event.target.value)} required />
@@ -57,20 +60,26 @@ export function MonitorsPage() {
               <small>Every {monitor.checkIntervalMinutes} minutes</small>
             </div>
             <div className="row-actions">
-              <button onClick={() => run(monitor.id)}>Run</button>
               <button
-                onClick={async () => {
-                  await apiPatch(`/monitors/${monitor.id}`, { enabled: !monitor.enabled })
-                  await load()
-                }}
+                onClick={() => run(monitor.id).catch((error: Error) => setMessage(error.message))}
+              >
+                Run
+              </button>
+              <button
+                onClick={() =>
+                  apiPatch(`/monitors/${monitor.id}`, { enabled: !monitor.enabled })
+                    .then(load)
+                    .catch((error: Error) => setMessage(error.message))
+                }
               >
                 {monitor.enabled ? "Pause" : "Enable"}
               </button>
               <button
-                onClick={async () => {
-                  await apiDelete(`/monitors/${monitor.id}`)
-                  await load()
-                }}
+                onClick={() =>
+                  apiDelete(`/monitors/${monitor.id}`)
+                    .then(load)
+                    .catch((error: Error) => setMessage(error.message))
+                }
               >
                 Delete
               </button>

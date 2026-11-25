@@ -89,19 +89,23 @@ function formatDuration(firstSeenAt?: string, lastSeenAt?: string) {
 }
 
 export function TrendsPage() {
-  const storedState = readStoredState()
+  const [storedState] = useState(readStoredState)
   const [scope, setScope] = useState(storedState?.scope ?? DEFAULT_SCOPE)
   const [trends, setTrends] = useState<TrendTopic[]>(storedState?.trends ?? [])
   const [message, setMessage] = useState("")
+  const [error, setError] = useState("")
+  const [scanning, setScanning] = useState(false)
+  const [loaded, setLoaded] = useState(Boolean(storedState))
   const [loading, setLoading] = useState(!storedState)
   const [filter, setFilter] = useState<FilterKey>(storedState?.filter ?? "all")
 
   async function load(nextScope: string) {
-    setLoading(true)
     try {
       const result = await apiGet<TrendTopic[]>(`/trends?scope=${encodeURIComponent(nextScope)}`)
       setTrends(result)
-      return result
+      setLoaded(true)
+    } catch (cause) {
+      setError("加载趋势列表失败：" + (cause instanceof Error ? cause.message : String(cause)))
     } finally {
       setLoading(false)
     }
@@ -111,25 +115,34 @@ export function TrendsPage() {
     if (!storedState) {
       void load(DEFAULT_SCOPE)
     }
-  }, [])
+  }, [storedState])
 
   useEffect(() => {
-    if (typeof window === "undefined") {
+    if (!loaded || typeof window === "undefined") {
       return
     }
 
     const state: StoredTrendState = { scope, filter, trends }
     window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-  }, [filter, scope, trends])
+  }, [loaded, filter, scope, trends])
 
   async function run(event: FormEvent) {
     event.preventDefault()
-    setMessage("正在扫描趋势…")
-    const result = await apiPost<{ candidates: number; evidence: number }>("/trends/run-now", {
-      scope
-    })
-    setMessage(`扫描完成：${result.candidates} 个候选，${result.evidence} 条证据`)
-    await load(scope)
+    if (scanning) return
+    setScanning(true)
+    setMessage("")
+    setError("")
+    try {
+      const result = await apiPost<{ candidates: number; evidence: number }>("/trends/run-now", {
+        scope
+      })
+      setMessage(`扫描完成：${result.candidates} 个候选，${result.evidence} 条证据`)
+      await load(scope)
+    } catch (cause) {
+      setError("趋势扫描失败：" + (cause instanceof Error ? cause.message : String(cause)))
+    } finally {
+      setScanning(false)
+    }
   }
 
   const filtered = useMemo(() => {
@@ -160,17 +173,27 @@ export function TrendsPage() {
         <label className="trends-scope-label">
           <span>监控范围</span>
           <input
+            disabled={scanning}
             value={scope}
             onChange={(event) => setScope(event.target.value)}
             placeholder="输入关键词…"
           />
         </label>
-        <button className="primary trends-scan-btn" type="submit">
-          扫描趋势
+        <button className="primary trends-scan-btn" type="submit" disabled={scanning}>
+          {scanning ? "处理中…" : "扫描趋势"}
         </button>
       </form>
 
-      {message && <div className="notice">{message}</div>}
+      {message && (
+        <div role="status" className="notice">
+          {message}
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="notice">
+          {error}
+        </div>
+      )}
 
       <div className="trends-filters">
         {FILTERS.map((item) => (

@@ -8,15 +8,21 @@ function isBatchAggregate(item: NotificationRecord) {
 }
 
 export function NotificationsPage() {
+  const [message, setMessage] = useState("")
   const [items, setItems] = useState<NotificationRecord[]>([])
   const load = () => apiGet<NotificationRecord[]>("/notifications").then(setItems)
 
   useEffect(() => {
-    void load()
+    void load().catch((error: Error) => setMessage(error.message))
   }, [])
 
   return (
     <section className="notifications-page">
+      {message && (
+        <div role="alert" className="notice">
+          {message}
+        </div>
+      )}
       <div className="list-panel">
         {items.map((item) => (
           <article key={item.id} className="record-row">
@@ -53,19 +59,21 @@ export function NotificationsPage() {
             <div className="row-actions">
               <button
                 disabled={Boolean(item.readAt)}
-                onClick={async () => {
-                  await apiPatch(`/notifications/${item.id}/read`)
-                  await load()
-                }}
+                onClick={() =>
+                  apiPatch(`/notifications/${item.id}/read`)
+                    .then(load)
+                    .catch((error: Error) => setMessage(error.message))
+                }
               >
                 Read
               </button>
               {item.channel === "email" && ["pending", "failed"].includes(item.status) && (
                 <button
-                  onClick={async () => {
-                    await apiPost(`/notifications/${item.id}/retry`)
-                    await load()
-                  }}
+                  onClick={() =>
+                    apiPost(`/notifications/${item.id}/retry`)
+                      .then(load)
+                      .catch((error: Error) => setMessage(error.message))
+                  }
                 >
                   Retry
                 </button>

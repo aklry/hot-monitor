@@ -97,6 +97,26 @@ describe("Radar trends", () => {
     window.sessionStorage.clear()
   })
 
+  it("shows a failed scan, preserves the list and allows a retry", async () => {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <TrendsPage />
+      </MemoryRouter>
+    )
+    const scan = await screen.findByRole("button", { name: "扫描趋势" })
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ message: "AI budget exhausted" }, { status: 429 })
+    )
+    await user.click(scan)
+    expect(await screen.findByRole("alert")).toHaveTextContent("AI budget exhausted")
+    expect(scan).toBeEnabled()
+    expect(screen.getByText(trend.title)).toBeInTheDocument()
+    await user.click(scan)
+    expect(await screen.findByRole("status")).toHaveTextContent("扫描完成")
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
   it("opens the trend detail route from a Radar result", async () => {
     const user = userEvent.setup()
 

@@ -15,7 +15,8 @@
     "format": "prettier . --write",
     "format:check": "prettier . --check",
     "prisma:generate": "pnpm --filter @hots-monitor/api prisma:generate",
-    "prisma:migrate": "pnpm --filter @hots-monitor/api prisma:migrate"
+    "prisma:migrate": "pnpm --filter @hots-monitor/api prisma:migrate",
+    "prisma:deploy": "pnpm --filter @hots-monitor/api prisma:deploy"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

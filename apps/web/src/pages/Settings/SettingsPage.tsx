@@ -59,7 +59,10 @@ export function SettingsPage() {
     dailyBudget > 0 && dailyUsage ? Math.min(100, (dailyUsage.totalTokens / dailyBudget) * 100) : 0
 
   return (
-    <form className="settings-page" onSubmit={save}>
+    <form
+      className="settings-page"
+      onSubmit={(event) => save(event).catch((error: Error) => setMessage(error.message))}
+    >
       <div className="settings-sections">
         <section className="panel settings-card">
           <div className="settings-card-header">
