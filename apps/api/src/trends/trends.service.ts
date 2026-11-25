@@ -57,7 +57,7 @@ export class TrendsService {
   private async scan(scope: string, now = new Date()) {
     const candidates = await this.sources.searchAll(scope)
     const current = filterCurrentTrendCandidates(candidates, now)
-    const limited = current.candidates.slice(0, 30)
+    const limited = current.candidates.slice(0, 20)
 
     if (current.recentDatedCount === 0 || limited.length === 0) {
       return { trend: null, candidates: candidates.length, evidence: 0 }
@@ -65,19 +65,26 @@ export class TrendsService {
 
     const { analysis, usage } = await this.trendAnalysis.analyzeTrend(scope, limited, now)
 
-    const items = []
+    const reasons = new Map(analysis.evidence.map((entry) => [entry.itemUrl, entry.reason]))
+    const evidenceItems = []
+    const evidenceRows = []
     for (const candidate of limited) {
+      const aiReason = reasons.get(candidate.url)
+      if (!aiReason) continue
+      reasons.delete(candidate.url)
       const item = await storeCandidate(this.prisma, candidate)
-      items.push({
+      evidenceRows.push({ itemId: item.id, sourceWeight: item.source.weight, aiReason })
+      evidenceItems.push({
         ...item,
         sourceId: item.source.id,
         sourceWeight: item.source.weight
       })
     }
 
-    const evidenceRows = this.buildEvidenceRows(items, analysis.evidence, analysis.whyNow)
-    const evidenceIds = new Set(evidenceRows.map((row) => row.itemId))
-    const evidenceItems = items.filter((item) => evidenceIds.has(item.id))
+    if (evidenceRows.length === 0) {
+      return { trend: null, candidates: candidates.length, evidence: 0 }
+    }
+
     const weights = new Map(evidenceItems.map((item) => [item.sourceId, item.sourceWeight]))
     const sourceCount = weights.size
     const averageSourceWeight =
@@ -103,7 +110,7 @@ export class TrendsService {
 
     await this.prisma.aiAnalysis.create({
       data: {
-        itemId: items[0].id,
+        itemId: evidenceItems[0].id,
         taskType: "trend_discovery",
         model: "deepseek",
         isRelevant: true,
@@ -217,70 +224,6 @@ export class TrendsService {
         capturedAt
       }
     })
-  }
-
-  private buildEvidenceRows(
-    items: Array<{
-      id: string
-      url: string
-      sourceId: string
-      sourceWeight: number
-    }>,
-    evidence: Array<{ itemUrl: string; reason: string }>,
-    fallbackReason: string
-  ) {
-    const itemsByUrl = new Map(items.map((item) => [item.url, item]))
-    const rows: Array<{ itemId: string; sourceWeight: number; aiReason: string }> = []
-    const seenItemIds = new Set<string>()
-    const seenSourceKeys = new Set<string>()
-
-    for (const entry of evidence) {
-      const item = itemsByUrl.get(entry.itemUrl)
-      if (!item || seenItemIds.has(item.id)) {
-        continue
-      }
-
-      rows.push({
-        itemId: item.id,
-        sourceWeight: item.sourceWeight,
-        aiReason: entry.reason
-      })
-      seenItemIds.add(item.id)
-      seenSourceKeys.add(item.sourceId)
-    }
-
-    for (const item of items) {
-      const sourceKey = item.sourceId
-      if (seenItemIds.has(item.id) || seenSourceKeys.has(sourceKey)) {
-        continue
-      }
-
-      rows.push({
-        itemId: item.id,
-        sourceWeight: item.sourceWeight,
-        aiReason: fallbackReason
-      })
-      seenItemIds.add(item.id)
-      seenSourceKeys.add(sourceKey)
-    }
-
-    for (const item of items) {
-      if (rows.length >= 10) {
-        break
-      }
-      if (seenItemIds.has(item.id)) {
-        continue
-      }
-
-      rows.push({
-        itemId: item.id,
-        sourceWeight: item.sourceWeight,
-        aiReason: fallbackReason
-      })
-      seenItemIds.add(item.id)
-    }
-
-    return rows
   }
 
   private async upsertEvidenceRows(

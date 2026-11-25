@@ -1,7 +1,7 @@
 import { TrendAnalysisService } from "./trend-analysis.service"
 
 describe("TrendAnalysisService", () => {
-  it("normalizes string evidence from the AI response", async () => {
+  it("ignores an AI reason without a source URL", async () => {
     const client = {
       completeJson: jest.fn().mockResolvedValue({
         content: JSON.stringify({
@@ -29,12 +29,7 @@ describe("TrendAnalysisService", () => {
       }
     ])
 
-    expect(result.analysis.evidence).toEqual([
-      {
-        itemUrl: "https://example.com/agent",
-        reason: "Several items point to the same trend."
-      }
-    ])
+    expect(result.analysis.evidence).toEqual([])
     expect(result.usage).toEqual({ promptTokens: 200, completionTokens: 100, totalTokens: 300 })
     expect(client.completeJson).toHaveBeenCalledWith(
       expect.stringContaining("evidence 字段必须是对象数组"),

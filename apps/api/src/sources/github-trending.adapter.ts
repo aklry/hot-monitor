@@ -6,10 +6,9 @@ export class GithubTrendingAdapter implements SourceAdapter {
   readonly type = "github_trending"
 
   async search(query: string): Promise<CollectedCandidate[]> {
-    const url = new URL("https://github.com/trending")
-    url.searchParams.set("q", query)
+    const keyword = query.trim().toLowerCase()
 
-    const response = await fetch(url, {
+    const response = await fetch("https://github.com/trending", {
       headers: {
         "user-agent": "hots-monitor/0.1"
       }
@@ -30,6 +29,10 @@ export class GithubTrendingAdapter implements SourceAdapter {
 
       const title = repoPath.replace(/\s/g, "").replace(/^\//, "")
       const summary = $(element).find("p").first().text().trim()
+      if (!`${title} ${summary}`.toLowerCase().includes(keyword)) {
+        return
+      }
+
       items.push({
         sourceName: "GitHub Trending",
         sourceType: this.type,

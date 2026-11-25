@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common"
 import {
   TrendAnalysisSchema,
+  TrendEvidenceSchema,
   type CollectedCandidate,
   type TrendAnalysis
 } from "@hots-monitor/shared"
@@ -9,34 +10,17 @@ import { parseAiJson } from "./ai-json-parser"
 import type { CompletionResult } from "./deepseek.client"
 import { DeepSeekClient } from "./deepseek.client"
 
-function createTrendAnalysisResponseSchema(items: CollectedCandidate[]) {
-  const fallbackUrl = items[0]?.url ?? "https://example.com"
-  const EvidenceObjectSchema = z.object({
-    itemUrl: z.string().url(),
-    reason: z.string().min(1)
-  })
-
-  return TrendAnalysisSchema.extend({
-    evidence: z
-      .union([z.array(z.union([EvidenceObjectSchema, z.string().min(1)])), z.string().min(1)])
-      .transform((value) => {
-        if (typeof value === "string") {
-          return [{ itemUrl: fallbackUrl, reason: value }]
-        }
-
-        return value.map((entry, index) => {
-          if (typeof entry === "string") {
-            return {
-              itemUrl: items[index]?.url ?? fallbackUrl,
-              reason: entry
-            }
-          }
-
-          return entry
+// Some responses contain prose without a source URL. Only attributed entries are evidence.
+const responseSchema = TrendAnalysisSchema.extend({
+  evidence: z.union([z.string(), z.array(z.unknown())]).transform((value) =>
+    Array.isArray(value)
+      ? value.flatMap((entry) => {
+          const parsed = TrendEvidenceSchema.safeParse(entry)
+          return parsed.success && parsed.data.reason.trim() ? [parsed.data] : []
         })
-      })
-  })
-}
+      : []
+  )
+})
 
 @Injectable()
 export class TrendAnalysisService {
@@ -48,7 +32,6 @@ export class TrendAnalysisService {
     now = new Date()
   ): Promise<{ analysis: TrendAnalysis; usage: Omit<CompletionResult, "content"> }> {
     const evidence = items
-      .slice(0, 20)
       .map(
         (item, index) =>
           `${index + 1}. ${item.title}\nURL：${item.url}\n摘要：${item.summary ?? ""}`
@@ -60,6 +43,7 @@ export class TrendAnalysisService {
       "返回 JSON，字段包括：title, summary, hotScore, growthScore, evidence, whyNow。",
       `当前日期：${now.toISOString().slice(0, 10)}。`,
       "只识别由最近 30 天候选条目支持的趋势。",
+      "只引用标题或摘要中有具体内容支持搜索范围和趋势的条目。逐条说明依据，原样引用候选 URL。没有依据时返回空 evidence 数组。",
       "不要使用模型记忆或更早的背景知识作为证据。",
       'evidence 字段必须是对象数组，格式类似 {"itemUrl":"https://...","reason":"..."}。',
       `范围：${scope}`,
@@ -69,7 +53,7 @@ export class TrendAnalysisService {
 
     const result = await this.deepSeek.completeJson(prompt, { strict: true })
     return {
-      analysis: parseAiJson(result.content, createTrendAnalysisResponseSchema(items)),
+      analysis: parseAiJson(result.content, responseSchema),
       usage: {
         promptTokens: result.promptTokens,
         completionTokens: result.completionTokens,
