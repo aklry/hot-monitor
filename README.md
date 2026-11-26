@@ -337,7 +337,7 @@ docker compose up -d --build
 - `VITE_API_BASE_URL` 指向一个可访问的独立 API 地址
 - 该值在构建阶段已经传给 `Dockerfile.web`
 
-### 10.2 API 独立 Docker 部署
+### 10.2 API 和 RSSHub 一起部署
 
 API 推荐使用 `apps/api` 下的独立 compose：
 
@@ -365,6 +365,15 @@ cp .env.example .env
 - `SMTP_*`
 - `RSSHUB_BASE_URL`
 - `X_BEARER_TOKEN`
+
+这套 Compose 同时启动 API 和 RSSHub。API 通过服务名 `rsshub` 访问订阅，RSSHub 的 1200 端口仅供容器网络使用。升级已有部署时，请在 `apps/api/.env` 中设置以下地址，再运行上面的启动命令：
+
+```dotenv
+RSSHUB_BASE_URL=http://rsshub:1200
+ZHIHU_RSS_URL=http://rsshub:1200/zhihu/hot
+```
+
+启动后，在 Sources 页测试地址为 `http://rsshub:1200/zhihu/hot` 的条目。测试成功后可停用原先指向公网地址的旧条目。
 
 这个独立 API 部署的特性：
 

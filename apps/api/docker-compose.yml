@@ -8,6 +8,8 @@ services:
     image: hots-monitor-api:latest
     container_name: hots-monitor-api
     restart: unless-stopped
+    depends_on:
+      - rsshub
     env_file:
       - .env
     ports:
@@ -18,6 +20,16 @@ services:
       NODE_ENV: production
       DATABASE_URL: file:/app/data/prod.db
       API_PORT: 4000
+      RSSHUB_BASE_URL: "${RSSHUB_BASE_URL:-http://rsshub:1200}"
+      ZHIHU_RSS_URL: "${ZHIHU_RSS_URL:-http://rsshub:1200/zhihu/hot}"
+
+  rsshub:
+    image: diygod/rsshub:chromium-bundled
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      CACHE_TYPE: memory
+      REQUEST_TIMEOUT: "10000"
 
 volumes:
   hots-api-data:
