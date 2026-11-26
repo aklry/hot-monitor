@@ -26,7 +26,7 @@ export class XAdapter implements SourceAdapter {
 
   constructor(private readonly bearerToken: string) {}
 
-  async search(query: string): Promise<CollectedCandidate[]> {
+  async search(query: string, signal?: AbortSignal): Promise<CollectedCandidate[]> {
     if (!this.bearerToken) {
       throw new Error("X_BEARER_TOKEN is required for X Recent Search")
     }
@@ -39,6 +39,7 @@ export class XAdapter implements SourceAdapter {
     url.searchParams.set("user.fields", "username,name")
 
     const response = await fetch(url, {
+      signal,
       headers: {
         authorization: `Bearer ${this.bearerToken}`,
         "user-agent": "hots-monitor/0.1"

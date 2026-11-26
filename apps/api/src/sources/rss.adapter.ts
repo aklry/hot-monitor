@@ -11,8 +11,14 @@ export class RssAdapter implements SourceAdapter {
     private readonly feedUrl: string
   ) {}
 
-  async search(query: string): Promise<CollectedCandidate[]> {
-    const feed = await this.parser.parseURL(this.feedUrl)
+  private async fetchFeed(signal: AbortSignal) {
+    const response = await fetch(this.feedUrl, { signal })
+    if (!response.ok) throw new Error(`RSS fetch failed with ${response.status}`)
+    return this.parser.parseString(await response.text())
+  }
+
+  async search(query: string, signal?: AbortSignal): Promise<CollectedCandidate[]> {
+    const feed = signal ? await this.fetchFeed(signal) : await this.parser.parseURL(this.feedUrl)
     const normalizedQuery = query.trim().toLowerCase()
 
     return feed.items

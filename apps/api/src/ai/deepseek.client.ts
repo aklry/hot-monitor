@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common"
+import { Injectable, Logger } from "@nestjs/common"
 import { ConfigService } from "@nestjs/config"
 import OpenAI from "openai"
 import { AiUsageService, AiBudgetExceeded } from "./ai-usage.service"
@@ -10,8 +10,15 @@ export interface CompletionResult {
   totalTokens: number
 }
 
+interface CompletionOptions {
+  strict?: boolean
+  scanId?: string
+  disableThinking?: boolean
+}
+
 @Injectable()
 export class DeepSeekClient {
+  private readonly logger = new Logger(DeepSeekClient.name)
   private readonly client: OpenAI
 
   private pending: Promise<void> = Promise.resolve()
@@ -26,10 +33,12 @@ export class DeepSeekClient {
     })
   }
 
-  async completeJson(prompt: string, options?: { strict?: boolean }): Promise<CompletionResult> {
+  async completeJson(prompt: string, options?: CompletionOptions): Promise<CompletionResult> {
+    const queuedAt = Date.now()
     const request = this.pending.then(async () => {
+      const queueMs = Date.now() - queuedAt
       if (!(await this.usage.isWithinBudget())) throw new AiBudgetExceeded()
-      return this.request(prompt, options)
+      return this.request(prompt, queueMs, options)
     })
     this.pending = request.then(
       () => undefined,
@@ -38,13 +47,27 @@ export class DeepSeekClient {
     return request
   }
 
-  private async request(prompt: string, options?: { strict?: boolean }): Promise<CompletionResult> {
-    const model = options?.strict
-      ? this.config.get<string>("DEEPSEEK_STRICT_MODEL")
-      : this.config.get<string>("DEEPSEEK_MODEL")
+  get strictModel() {
+    return this.config.get<string>("DEEPSEEK_STRICT_MODEL") ?? "deepseek-v4-flash"
+  }
 
+  private async request(
+    prompt: string,
+    queueMs: number,
+    options?: CompletionOptions
+  ): Promise<CompletionResult> {
+    const model = options?.strict ? this.strictModel : this.config.get<string>("DEEPSEEK_MODEL")
+
+    const disableThinking =
+      options?.disableThinking &&
+      new URL(this.client.baseURL).hostname === "api.deepseek.com" &&
+      ["deepseek-v4-pro", "deepseek-v4-flash", "deepseek-flash"].includes(
+        model ?? "deepseek-v4-flash"
+      )
+    const requestStarted = Date.now()
     const completion = await this.client.chat.completions.create({
       model: model ?? "deepseek-v4-flash",
+      ...(disableThinking ? { thinking: { type: "disabled" } } : {}),
       messages: [
         {
           role: "system",
@@ -55,6 +78,15 @@ export class DeepSeekClient {
       temperature: 0.2
     })
 
+    if (options?.scanId) {
+      this.logger.log({
+        scanId: options.scanId,
+        model,
+        queueMs,
+        modelRequestMs: Date.now() - requestStarted,
+        reasoningTokens: completion.usage?.completion_tokens_details?.reasoning_tokens
+      })
+    }
     const usage = completion.usage
     const tokens = {
       promptTokens: usage?.prompt_tokens ?? 0,

@@ -1,16 +1,28 @@
-import { Injectable, NotFoundException } from "@nestjs/common"
+import {
+  HttpException,
+  ServiceUnavailableException,
+  Injectable,
+  Logger,
+  NotFoundException
+} from "@nestjs/common"
 import { TrendAnalysisService } from "../ai/trend-analysis.service"
 import { PrismaService } from "../database/prisma.service"
 import { SourcesService } from "../sources/sources.service"
 import { storeCandidate } from "../sources/store-candidate"
-import { ActiveScans } from "../scheduler/active-scans"
+import { randomUUID } from "node:crypto"
+import type { TrendScanStatus } from "@hots-monitor/shared"
 import { findMatchingTrend, resolveTrendStatus } from "./trend-lifecycle"
 import { filterCurrentTrendCandidates } from "./trend-recency"
 import { calculateTrendScore } from "./trend-score"
 
 @Injectable()
 export class TrendsService {
-  private readonly scans = new ActiveScans()
+  private readonly logger = new Logger(TrendsService.name)
+  private readonly statuses = new Map<string, TrendScanStatus>()
+  private readonly active = new Map<
+    string,
+    { status: TrendScanStatus; result: ReturnType<TrendsService["scan"]> }
+  >()
 
   constructor(
     private readonly prisma: PrismaService,
@@ -51,11 +63,71 @@ export class TrendsService {
   }
 
   runNow(scope: string, now = new Date()) {
-    return this.scans.run(scope, () => this.scan(scope, now))
+    return this.job(scope, now).result
   }
 
-  private async scan(scope: string, now = new Date()) {
-    const candidates = await this.sources.searchAll(scope)
+  startScan(scope: string) {
+    return this.job(scope, new Date()).status
+  }
+
+  scanStatus(id: string) {
+    const status = this.statuses.get(id)
+    if (!status) throw new NotFoundException("扫描记录已过期，请重新扫描")
+    return status
+  }
+
+  private job(scope: string, now: Date) {
+    const existing = this.active.get(scope)
+    if (existing) return existing
+    const status: TrendScanStatus = {
+      id: randomUUID(),
+      stage: "collecting",
+      totalSources: 0,
+      sources: []
+    }
+    const started = Date.now()
+    const result = this.scan(scope, now, status)
+    const job = { status, result }
+    this.active.set(scope, job)
+    this.statuses.set(status.id, status)
+    const finish = () => {
+      this.active.delete(scope)
+      this.logger.log({
+        scanId: status.id,
+        stage: status.stage,
+        sources: status.sources,
+        totalMs: Date.now() - started
+      })
+      setTimeout(() => this.statuses.delete(status.id), 5 * 60_000).unref()
+    }
+    void result.then(
+      ({ candidates, evidence }) => {
+        status.result = { candidates, evidence }
+        status.stage = "completed"
+        finish()
+      },
+      (error: unknown) => {
+        status.stage = "failed"
+        status.error = error instanceof HttpException ? error.message : "扫描失败，请稍后重试"
+        this.logger.error({
+          scanId: status.id,
+          stage: "failed",
+          message: error instanceof Error ? error.message : String(error)
+        })
+        finish()
+      }
+    )
+    return job
+  }
+
+  private async scan(scope: string, now: Date, progress: TrendScanStatus) {
+    const candidates = await this.sources.searchAll(scope, (total, result) => {
+      progress.totalSources = total
+      if (result) progress.sources.push(result)
+    })
+    if (progress.totalSources > 0 && progress.sources.every((source) => source.status !== "ok")) {
+      throw new ServiceUnavailableException("未能读取任何数据源，请稍后重试")
+    }
     const current = filterCurrentTrendCandidates(candidates, now)
     const limited = current.candidates.slice(0, 20)
 
@@ -63,7 +135,14 @@ export class TrendsService {
       return { trend: null, candidates: candidates.length, evidence: 0 }
     }
 
-    const { analysis, usage } = await this.trendAnalysis.analyzeTrend(scope, limited, now)
+    progress.stage = "analyzing"
+    const aiStarted = Date.now()
+    const { analysis, usage } = await this.trendAnalysis
+      .analyzeTrend(scope, limited, now, progress.id)
+      .finally(() => {
+        this.logger.log({ scanId: progress.id, aiMs: Date.now() - aiStarted })
+      })
+    progress.stage = "saving"
 
     const reasons = new Map(analysis.evidence.map((entry) => [entry.itemUrl, entry.reason]))
     const evidenceItems = []

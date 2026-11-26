@@ -84,6 +84,48 @@ describe("SourcesService", () => {
     }
   })
 
+  it("aborts a slow Radar source and keeps the completed source's candidates", async () => {
+    const prisma = {
+      source: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: "hn", name: "HN", type: "hacker_news" },
+          { id: "feed", name: "Feed", type: "rss", url: "https://example.com/feed" }
+        ])
+      }
+    }
+    const service = new SourcesService(prisma as never, { get: () => "25" } as never)
+    const fetchMock = jest
+      .spyOn(global, "fetch")
+      .mockImplementation(
+        (_url, init) =>
+          new Promise((_resolve, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(new Error("timeout")))
+          )
+      )
+    const rss = jest
+      .spyOn(RssAdapter.prototype, "search")
+      .mockResolvedValue([
+        { sourceName: "Feed", sourceType: "rss", title: "Example", url: "https://example.com/post" }
+      ])
+    const progress = jest.fn()
+    try {
+      expect(await service.searchAll("example", progress)).toEqual([
+        expect.objectContaining({ sourceId: "feed" })
+      ])
+      expect(progress).toHaveBeenCalledWith(
+        2,
+        expect.objectContaining({ name: "HN", status: "timeout" })
+      )
+      expect(progress).toHaveBeenCalledWith(
+        2,
+        expect.objectContaining({ name: "Feed", status: "ok" })
+      )
+    } finally {
+      rss.mockRestore()
+      fetchMock.mockRestore()
+    }
+  })
+
   it("deletes a source by id", async () => {
     const { prisma, service } = createService({
       id: "source-3",

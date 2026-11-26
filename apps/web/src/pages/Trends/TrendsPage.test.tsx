@@ -68,8 +68,17 @@ describe("Radar trends", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = input.toString()
-        if (url.endsWith("/trends/run-now") && init?.method === "POST") {
-          return jsonResponse({ candidates: 1, evidence: 1 })
+        if (url.endsWith("/trends/scans") && init?.method === "POST") {
+          return jsonResponse({ id: "scan-1", stage: "collecting", totalSources: 2, sources: [] })
+        }
+        if (url.endsWith("/trends/scans/scan-1")) {
+          return jsonResponse({
+            id: "scan-1",
+            stage: "completed",
+            totalSources: 2,
+            sources: [{ name: "Feed", status: "timeout" }],
+            result: { candidates: 1, evidence: 1 }
+          })
         }
         if (url.endsWith("/trends?scope=ai%20programming")) {
           return jsonResponse([trend])
@@ -113,7 +122,8 @@ describe("Radar trends", () => {
     expect(scan).toBeEnabled()
     expect(screen.getByText(trend.title)).toBeInTheDocument()
     await user.click(scan)
-    expect(await screen.findByRole("status")).toHaveTextContent("扫描完成")
+    expect(await screen.findByRole("status")).toHaveTextContent("采集数据源")
+    expect(await screen.findByText(/扫描完成/)).toHaveTextContent("Feed（超时）")
     expect(screen.queryByRole("alert")).toBeNull()
   })
 

@@ -1,4 +1,5 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react"
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react"
+import type { TrendScanStatus } from "@hots-monitor/shared"
 import { Link } from "react-router"
 import { Layers, TrendingUp, Activity, Radar } from "lucide-react"
 import { apiGet, apiPost } from "$/api/client"
@@ -94,6 +95,14 @@ export function TrendsPage() {
   const [trends, setTrends] = useState<TrendTopic[]>(storedState?.trends ?? [])
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
   const [scanning, setScanning] = useState(false)
   const [loaded, setLoaded] = useState(Boolean(storedState))
   const [loading, setLoading] = useState(!storedState)
@@ -104,6 +113,7 @@ export function TrendsPage() {
       const result = await apiGet<TrendTopic[]>(`/trends?scope=${encodeURIComponent(nextScope)}`)
       setTrends(result)
       setLoaded(true)
+      return true
     } catch (cause) {
       setError("加载趋势列表失败：" + (cause instanceof Error ? cause.message : String(cause)))
     } finally {
@@ -133,12 +143,37 @@ export function TrendsPage() {
     setMessage("")
     setError("")
     try {
-      const result = await apiPost<{ candidates: number; evidence: number }>("/trends/run-now", {
-        scope
-      })
-      setMessage(`扫描完成：${result.candidates} 个候选，${result.evidence} 条证据`)
-      await load(scope)
+      const started = performance.now()
+      let job = await apiPost<TrendScanStatus>("/trends/scans", { scope })
+      while (mounted.current && job.stage !== "completed" && job.stage !== "failed") {
+        setMessage(
+          job.stage === "collecting"
+            ? `采集数据源：已完成 ${job.sources.length}/${job.totalSources}`
+            : job.stage === "analyzing"
+              ? "正在分析趋势…"
+              : "正在保存趋势…"
+        )
+        await new Promise((resolve) => setTimeout(resolve, 750))
+        if (!mounted.current) return
+        job = await apiGet<TrendScanStatus>(`/trends/scans/${job.id}`)
+      }
+      if (!mounted.current) return
+      const missing = job.sources
+        .filter((source) => source.status !== "ok")
+        .map((source) => source.name + (source.status === "timeout" ? "（超时）" : "（失败）"))
+      const details = missing.length ? `；缺席来源：${missing.join("、")}` : ""
+      if (!job.result || job.stage === "failed")
+        throw new Error((job.error ?? "扫描失败") + details)
+      if (await load(scope)) {
+        const seconds = ((performance.now() - started) / 1000).toFixed(1)
+        setMessage(
+          `扫描完成：${job.result.candidates} 个候选，${job.result.evidence} 条证据，用时 ${seconds} 秒${details}`
+        )
+      } else {
+        setMessage("")
+      }
     } catch (cause) {
+      setMessage("")
       setError("趋势扫描失败：" + (cause instanceof Error ? cause.message : String(cause)))
     } finally {
       setScanning(false)

@@ -13,6 +13,19 @@ import { TrendsService } from "./trends.service"
 describe("TrendsService", () => {
   const now = new Date("2026-06-24T12:00:00.000Z")
 
+  it("shares an active scan and makes its terminal result available by ID", async () => {
+    const sources = { searchAll: jest.fn().mockResolvedValue([]) }
+    const service = new TrendsService({} as never, sources as never, {} as never)
+    const job = service.startScan("ai")
+    expect(service.startScan("ai").id).toBe(job.id)
+    await service.runNow("ai")
+    expect(sources.searchAll).toHaveBeenCalledTimes(1)
+    expect(service.scanStatus(job.id)).toMatchObject({
+      stage: "completed",
+      result: { candidates: 0, evidence: 0 }
+    })
+  })
+
   it("does not create a trend when all dated evidence is stale", async () => {
     const prisma = {
       collectedItem: { upsert: jest.fn() },

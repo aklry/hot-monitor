@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from "@nestjs/common"
+import type { ScanSourceResult } from "@hots-monitor/shared"
 import { ConfigService } from "@nestjs/config"
 import { PrismaService } from "../database/prisma.service"
 import { GithubTrendingAdapter } from "./github-trending.adapter"
@@ -50,12 +51,32 @@ export class SourcesService {
     }
   }
 
-  async searchAll(query: string) {
+  async searchAll(query: string, progress?: (total: number, result?: ScanSourceResult) => void) {
     const sources = await this.prisma.source.findMany({ where: { enabled: true } })
+    progress?.(sources.length)
+    const configuredMs = progress ? Number(this.config.get("RADAR_SOURCE_TIMEOUT_MS")) : 0
+    const timeoutMs =
+      Number.isSafeInteger(configuredMs) && configuredMs > 0 && configuredMs <= 2147483647
+        ? configuredMs
+        : 8000
     const settled = await Promise.allSettled(
       sources.map(async (source) => {
-        const items = await this.adapterForSource(source).search(query)
-        return items.map((item) => ({ ...item, sourceId: source.id }))
+        const signal = progress ? AbortSignal.timeout(timeoutMs) : undefined
+        const started = Date.now()
+        let status: ScanSourceResult["status"] = "ok"
+        try {
+          const items = await this.adapterForSource(source).search(query, signal)
+          return items.map((item) => ({ ...item, sourceId: source.id }))
+        } catch (error) {
+          status = signal?.aborted ? "timeout" : "failed"
+          throw error
+        } finally {
+          progress?.(sources.length, {
+            name: source.name,
+            status,
+            durationMs: Date.now() - started
+          })
+        }
       })
     )
     const items = settled.flatMap((result) => (result.status === "fulfilled" ? result.value : []))

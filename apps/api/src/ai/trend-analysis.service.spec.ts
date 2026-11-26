@@ -1,3 +1,4 @@
+import type { CollectedCandidate } from "@hots-monitor/shared"
 import { TrendAnalysisService } from "./trend-analysis.service"
 
 describe("TrendAnalysisService", () => {
@@ -19,7 +20,7 @@ describe("TrendAnalysisService", () => {
     }
     const service = new TrendAnalysisService(client as never)
 
-    const result = await service.analyzeTrend("developer tools", [
+    const items: CollectedCandidate[] = [
       {
         sourceName: "Example",
         sourceType: "rss",
@@ -27,14 +28,22 @@ describe("TrendAnalysisService", () => {
         url: "https://example.com/agent",
         summary: "A coding agent launch"
       }
-    ])
+    ]
+    const now = new Date("2026-11-26T00:00:00Z")
+    const result = await service.analyzeTrend("developer tools", items, now)
+    const cached = await service.analyzeTrend("developer tools", items, now)
+    expect(cached.usage.totalTokens).toBe(0)
+    expect(client.completeJson).toHaveBeenCalledTimes(1)
+    await service.analyzeTrend("developer tools", [{ ...items[0], summary: "Updated report" }], now)
+    expect(client.completeJson).toHaveBeenCalledTimes(2)
 
     expect(result.analysis.evidence).toEqual([])
     expect(result.usage).toEqual({ promptTokens: 200, completionTokens: 100, totalTokens: 300 })
     expect(client.completeJson).toHaveBeenCalledWith(
       expect.stringContaining("evidence 字段必须是对象数组"),
       {
-        strict: true
+        strict: true,
+        disableThinking: true
       }
     )
   })

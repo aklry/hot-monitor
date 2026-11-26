@@ -5,6 +5,7 @@ import {
   type CollectedCandidate,
   type TrendAnalysis
 } from "@hots-monitor/shared"
+import { createHash } from "node:crypto"
 import { z } from "zod"
 import { parseAiJson } from "./ai-json-parser"
 import type { CompletionResult } from "./deepseek.client"
@@ -24,12 +25,15 @@ const responseSchema = TrendAnalysisSchema.extend({
 
 @Injectable()
 export class TrendAnalysisService {
+  private readonly cache = new Map<string, { analysis: TrendAnalysis; expiresAt: number }>()
+
   constructor(private readonly deepSeek: DeepSeekClient) {}
 
   async analyzeTrend(
     scope: string,
     items: CollectedCandidate[],
-    now = new Date()
+    now = new Date(),
+    scanId?: string
   ): Promise<{ analysis: TrendAnalysis; usage: Omit<CompletionResult, "content"> }> {
     const evidence = items
       .map(
@@ -51,9 +55,31 @@ export class TrendAnalysisService {
       evidence
     ].join("\n")
 
-    const result = await this.deepSeek.completeJson(prompt, { strict: true })
+    const key = createHash("sha256")
+      .update(JSON.stringify([this.deepSeek.strictModel, prompt]))
+      .digest("hex")
+    const cached = this.cache.get(key)
+    if (cached && cached.expiresAt > Date.now()) {
+      return {
+        analysis: cached.analysis,
+        usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+      }
+    }
+
+    const result = await this.deepSeek.completeJson(prompt, {
+      strict: true,
+      disableThinking: true,
+      scanId
+    })
+    const analysis = parseAiJson(result.content, responseSchema)
+    this.cache.delete(key)
+    if (this.cache.size >= 100) {
+      const oldest = this.cache.keys().next()
+      if (!oldest.done) this.cache.delete(oldest.value)
+    }
+    this.cache.set(key, { analysis, expiresAt: Date.now() + 5 * 60_000 })
     return {
-      analysis: parseAiJson(result.content, responseSchema),
+      analysis,
       usage: {
         promptTokens: result.promptTokens,
         completionTokens: result.completionTokens,

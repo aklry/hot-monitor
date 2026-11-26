@@ -18,12 +18,12 @@ interface HackerNewsResponse {
 export class HackerNewsAdapter implements SourceAdapter {
   readonly type = "hacker_news"
 
-  async search(query: string): Promise<CollectedCandidate[]> {
+  async search(query: string, signal?: AbortSignal): Promise<CollectedCandidate[]> {
     const url = new URL("https://hn.algolia.com/api/v1/search")
     url.searchParams.set("query", query)
     url.searchParams.set("tags", "story")
 
-    const response = await fetch(url)
+    const response = await fetch(url, { signal })
     if (!response.ok) {
       throw new Error(`Hacker News search failed with ${response.status}`)
     }
