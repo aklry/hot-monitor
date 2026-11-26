@@ -89,7 +89,9 @@ export class SourceSeedService implements OnModuleInit {
     return RSSHUB_SOURCES.map((source) => ({
       name: source.name,
       type: "rss",
-      url: (source.urlEnv && this.config.get<string>(source.urlEnv)) || `${normalizedBaseUrl}${source.path}`,
+      url:
+        (source.urlEnv && this.config.get<string>(source.urlEnv)) ||
+        `${normalizedBaseUrl}${source.path}`,
       weight: source.weight
     }))
   }

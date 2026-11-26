@@ -305,12 +305,20 @@ describe("TrendsService", () => {
 
   it("skips a trend when the only citation is outside the candidate set", async () => {
     const prisma = { collectedItem: { upsert: jest.fn() }, trendTopic: { create: jest.fn() } }
-    const sources = { searchAll: jest.fn().mockResolvedValue([{
-      title: "Nvidia news", url: "https://example.com/news", publishedAt: now.toISOString()
-    }]) }
-    const trendAnalysis = { analyzeTrend: jest.fn().mockResolvedValue({
-      analysis: { evidence: [{ itemUrl: "https://example.com/other", reason: "Unverified" }] }
-    }) }
+    const sources = {
+      searchAll: jest.fn().mockResolvedValue([
+        {
+          title: "Nvidia news",
+          url: "https://example.com/news",
+          publishedAt: now.toISOString()
+        }
+      ])
+    }
+    const trendAnalysis = {
+      analyzeTrend: jest.fn().mockResolvedValue({
+        analysis: { evidence: [{ itemUrl: "https://example.com/other", reason: "Unverified" }] }
+      })
+    }
     const service = new TrendsService(prisma as never, sources as never, trendAnalysis as never)
     expect(await service.runNow("黄仁勋", now)).toEqual({ trend: null, candidates: 1, evidence: 0 })
     expect(prisma.trendTopic.create).not.toHaveBeenCalled()
