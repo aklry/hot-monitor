@@ -16,7 +16,7 @@ export class SourcesController {
   }
 
   @Patch(":id")
-  updateSource(@Param("id") id: string, @Body() body: { enabled?: boolean; weight?: number }) {
+  updateSource(@Param("id") id: string, @Body() body: unknown) {
     return this.sources.updateSource(id, body)
   }
 

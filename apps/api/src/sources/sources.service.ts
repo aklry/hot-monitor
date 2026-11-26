@@ -1,6 +1,12 @@
-import { BadRequestException, Injectable } from "@nestjs/common"
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException
+} from "@nestjs/common"
 import type { ScanSourceResult } from "@hots-monitor/shared"
 import { ConfigService } from "@nestjs/config"
+import { z } from "zod"
 import { PrismaService } from "../database/prisma.service"
 import { GithubTrendingAdapter } from "./github-trending.adapter"
 import { HackerNewsAdapter } from "./hacker-news.adapter"
@@ -8,6 +14,20 @@ import { RssAdapter } from "./rss.adapter"
 import type { SourceAdapter } from "./source-adapter"
 import { dedupeCandidates } from "./source-normalizer"
 import { XAdapter } from "./x.adapter"
+
+const sourcePatch = z
+  .object({
+    enabled: z.boolean().optional(),
+    name: z.string().trim().min(1, "Enter a source name").optional(),
+    url: z
+      .string()
+      .trim()
+      .url()
+      .regex(/^https?:\/\//i, "Use an HTTP or HTTPS feed URL")
+      .optional(),
+    weight: z.number().int().min(0).max(100).optional()
+  })
+  .strict()
 
 @Injectable()
 export class SourcesService {
@@ -31,8 +51,27 @@ export class SourcesService {
     })
   }
 
-  async updateSource(id: string, input: { enabled?: boolean; weight?: number }) {
-    return this.prisma.source.update({ where: { id }, data: input })
+  async updateSource(id: string, input: unknown) {
+    const result = sourcePatch.safeParse(input)
+    if (!result.success) {
+      throw new BadRequestException(result.error.issues.map((issue) => issue.message))
+    }
+    const data = result.data
+    if (data.url !== undefined) {
+      const source = await this.prisma.source.findUnique({ where: { id }, select: { type: true } })
+      if (!source) throw new NotFoundException("Source not found")
+      if (source.type !== "rss")
+        throw new BadRequestException("Only RSS sources have an editable URL")
+    }
+    try {
+      return await this.prisma.source.update({ where: { id }, data })
+    } catch (error) {
+      if (error instanceof Error && "code" in error) {
+        if (error.code === "P2002") throw new ConflictException("This feed URL is already in use")
+        if (error.code === "P2025") throw new NotFoundException("Source not found")
+      }
+      throw error
+    }
   }
 
   async deleteSource(id: string) {
@@ -45,7 +84,11 @@ export class SourcesService {
 
     try {
       const items = await adapter.search(query)
-      return { count: items.length, items: dedupeCandidates(items).slice(0, 10) }
+      const samples = dedupeCandidates(items).slice(0, 10)
+      return {
+        count: items.length,
+        items: samples.map((item) => ({ ...item, sourceName: source.name }))
+      }
     } catch (error) {
       throw new BadRequestException(this.sourceTestErrorMessage(source, error as Error))
     }
@@ -66,7 +109,7 @@ export class SourcesService {
         let status: ScanSourceResult["status"] = "ok"
         try {
           const items = await this.adapterForSource(source).search(query, signal)
-          return items.map((item) => ({ ...item, sourceId: source.id }))
+          return items.map((item) => ({ ...item, sourceId: source.id, sourceName: source.name }))
         } catch (error) {
           status = signal?.aborted ? "timeout" : "failed"
           throw error

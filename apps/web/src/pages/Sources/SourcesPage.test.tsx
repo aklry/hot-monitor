@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SourcesPage } from "./SourcesPage"
@@ -18,6 +18,9 @@ describe("SourcesPage", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = input.toString()
+        if (url.endsWith("/sources/source-1") && init?.method === "PATCH") {
+          return jsonResponse({ ...source, ...JSON.parse(String(init.body)) })
+        }
         if (url.endsWith("/sources") && init?.method === "DELETE") {
           return jsonResponse({ message: "Not found" }, { status: 404 })
         }
@@ -35,6 +38,24 @@ describe("SourcesPage", () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
+  })
+
+  it("opens the current RSS settings and saves changed fields on the same source", async () => {
+    const user = userEvent.setup()
+    render(<SourcesPage />)
+    await user.click(await screen.findByRole("button", { name: "Edit" }))
+    const editor = within(screen.getByRole("form", { name: "Edit Example Feed" }))
+    expect(editor.getByLabelText("Name")).toHaveValue(source.name)
+    expect(editor.getByLabelText("RSS URL")).toHaveValue(source.url)
+    const weight = editor.getByLabelText("Weight")
+    await user.clear(weight)
+    await user.type(weight, "75")
+    await user.click(editor.getByRole("button", { name: "Save" }))
+    expect(await screen.findByText("weight 75")).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith(
+      "http://localhost:4000/sources/source-1",
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ weight: 75 }) })
+    )
   })
 
   it("does not delete a source when confirmation is canceled", async () => {

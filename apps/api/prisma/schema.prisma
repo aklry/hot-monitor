@@ -32,6 +32,7 @@ model MonitorKeyword {
 
 model Source {
   id            String          @id @default(cuid())
+  seedKey       String?         @unique
   name          String
   type          String
   url           String?
