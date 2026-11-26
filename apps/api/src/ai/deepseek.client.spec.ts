@@ -1,12 +1,10 @@
 jest.mock("../database/prisma.service", () => ({ PrismaService: class {} }))
 const mockCompletion = jest.fn()
 jest.mock("openai", () =>
-  jest
-    .fn()
-    .mockImplementation(({ baseURL }) => ({
-      baseURL,
-      chat: { completions: { create: mockCompletion } }
-    }))
+  jest.fn().mockImplementation(({ baseURL }) => ({
+    baseURL,
+    chat: { completions: { create: mockCompletion } }
+  }))
 )
 import { ConfigService } from "@nestjs/config"
 import { DeepSeekClient } from "./deepseek.client"
